@@ -1,0 +1,73 @@
+services:
+
+  # ── MCP Tool Server ─────────────────────────────────────────────────────────
+  mcp-server:
+    build: .
+    image: reviewiq-app:latest
+    command: python -m agents.mcp.server --transport sse --host 0.0.0.0 --port 8002
+    expose:
+      - "8002"          # internal only — not exposed to internet
+    volumes:
+      - ./data:/app/data                          # SQLite DB + ChromaDB from VM disk
+      - hf-cache:/app/.cache/huggingface          # BGE model cache
+    env_file:
+      - .env
+    environment:
+      - HF_HUB_OFFLINE=1
+      - TRANSFORMERS_OFFLINE=1
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD-SHELL", "python -c \"import urllib.request; urllib.request.urlopen('http://localhost:8002/sse', timeout=5)\" || exit 1"]
+      interval: 20s
+      timeout: 10s
+      retries: 10
+      start_period: 30s
+
+  # ── FastAPI Server ──────────────────────────────────────────────────────────
+  api-server:
+    build: .
+    image: reviewiq-app:latest
+    command: uvicorn api.main:app --host 0.0.0.0 --port 8001 --workers 1
+    ports:
+      - "8001:8001"
+    volumes:
+      - ./data:/app/data
+      - hf-cache:/app/.cache/huggingface
+    env_file:
+      - .env
+    environment:
+      # Use Docker service name — 127.0.0.1 won't work inside Docker network
+      - MCP_SSE_URL=http://mcp-server:8002/sse
+      - HF_HUB_OFFLINE=1
+      - TRANSFORMERS_OFFLINE=1
+    depends_on:
+      mcp-server:
+        condition: service_healthy
+    restart: unless-stopped
+
+  # ── Streamlit UI ────────────────────────────────────────────────────────────
+  ui:
+    build: .
+    image: reviewiq-app:latest
+    command: >
+      streamlit run ui/app.py
+      --server.port 8501
+      --server.address 0.0.0.0
+      --server.headless true
+      --server.enableCORS false
+    ports:
+      - "8501:8501"
+    env_file:
+      - .env
+    environment:
+      # Use Docker service name for inter-container communication
+      - API_BASE_URL=http://api-server:8001
+    depends_on:
+      - api-server
+    restart: unless-stopped
+
+# ── Named volumes ─────────────────────────────────────────────────────────────
+volumes:
+  # Persists HuggingFace BGE model across container restarts
+  # First run loads from image cache, no re-download needed
+  hf-cache:

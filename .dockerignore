@@ -1,0 +1,17 @@
+.venv/
+__pycache__/
+*.pyc
+*.pyo
+.git/
+.env
+scripts/
+test_mcp.py
+run_local.ps1
+
+# Data is mounted as a volume at runtime — not baked into image
+data/
+*.db
+*.parquet
+
+# Not needed in container
+README.md
